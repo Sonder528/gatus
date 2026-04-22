@@ -64,9 +64,60 @@ export const prettifyTimestamp = (timestamp) => {
   let date = new Date(timestamp);
   let YYYY = date.getFullYear();
   let MM = ((date.getMonth() + 1) < 10 ? "0" : "") + "" + (date.getMonth() + 1);
-  let DD = ((date.getDate()) < 10 ? "0" : "") + "" + (date.getDate());
-  let hh = ((date.getHours()) < 10 ? "0" : "") + "" + (date.getHours());
-  let mm = ((date.getMinutes()) < 10 ? "0" : "") + "" + (date.getMinutes());
-  let ss = ((date.getSeconds()) < 10 ? "0" : "") + "" + (date.getSeconds());
+  let DD = ((date.getDate()) < 10 ? "0" : "") + "" + date.getDate();
+  let hh = ((date.getHours()) < 10 ? "0" : "") + "" + date.getHours();
+  let mm = ((date.getMinutes()) < 10 ? "0" : "") + "" + date.getMinutes();
+  let ss = ((date.getSeconds()) < 10 ? "0" : "") + "" + date.getSeconds();
   return YYYY + "-" + MM + "-" + DD + " " + hh + ":" + mm + ":" + ss;
+}
+
+/**
+ * Gets the last recovery information from events
+ * @param {Array} events - Array of events
+ * @param {boolean} isCurrentlyHealthy - Whether the endpoint is currently healthy
+ * @returns {Object} Object containing lastRecoveryTime, lastFailureDuration, currentFailureDuration
+ */
+export const getRecoveryInfo = (events, isCurrentlyHealthy) => {
+  if (!events || events.length === 0) {
+    return {
+      lastRecoveryTime: null,
+      lastFailureDuration: null,
+      currentFailureDuration: null,
+      hasRecoveryInfo: false
+    }
+  }
+
+  const healthyEvents = events.filter(e => e.type === 'HEALTHY')
+  const unhealthyEvents = events.filter(e => e.type === 'UNHEALTHY')
+
+  let lastRecoveryTime = null
+  let lastFailureDuration = null
+  let currentFailureDuration = null
+
+  if (healthyEvents.length > 0) {
+    const lastHealthyEvent = healthyEvents[healthyEvents.length - 1]
+    lastRecoveryTime = lastHealthyEvent.timestamp
+  }
+
+  if (isCurrentlyHealthy) {
+    if (unhealthyEvents.length > 0 && healthyEvents.length > 0) {
+      const lastUnhealthyEvent = unhealthyEvents[unhealthyEvents.length - 1]
+      const lastHealthyEvent = healthyEvents[healthyEvents.length - 1]
+      if (new Date(lastHealthyEvent.timestamp) > new Date(lastUnhealthyEvent.timestamp)) {
+        lastFailureDuration = generatePrettyTimeDifference(lastHealthyEvent.timestamp, lastUnhealthyEvent.timestamp)
+      }
+    }
+  } else {
+    if (unhealthyEvents.length > 0) {
+      const lastUnhealthyEvent = unhealthyEvents[unhealthyEvents.length - 1]
+      currentFailureDuration = generatePrettyTimeDifference(new Date(), lastUnhealthyEvent.timestamp)
+    }
+  }
+
+  return {
+    lastRecoveryTime,
+    lastFailureDuration,
+    currentFailureDuration,
+    hasRecoveryInfo: !!(lastRecoveryTime || lastFailureDuration || currentFailureDuration)
+  }
 }

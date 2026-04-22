@@ -58,6 +58,48 @@
             </Card>
           </div>
 
+          <div v-if="recoveryInfo.hasRecoveryInfo" class="grid gap-6 md:grid-cols-2 lg:grid-cols-4">
+            <template v-if="isCurrentlyHealthy">
+              <Card v-if="recoveryInfo.lastFailureDuration">
+                <CardHeader class="pb-2">
+                  <CardTitle class="text-sm font-medium text-muted-foreground">Last Failure Duration</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div class="text-2xl font-bold">{{ recoveryInfo.lastFailureDuration }}</div>
+                </CardContent>
+              </Card>
+
+              <Card v-if="recoveryInfo.lastRecoveryTime">
+                <CardHeader class="pb-2">
+                  <CardTitle class="text-sm font-medium text-muted-foreground">Last Recovery</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div class="text-2xl font-bold">{{ generatePrettyTimeAgo(recoveryInfo.lastRecoveryTime) }}</div>
+                </CardContent>
+              </Card>
+            </template>
+
+            <template v-else>
+              <Card v-if="recoveryInfo.currentFailureDuration" class="border-red-300 dark:border-red-700">
+                <CardHeader class="pb-2">
+                  <CardTitle class="text-sm font-medium text-red-600 dark:text-red-400">Current Failure Duration</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div class="text-2xl font-bold text-red-600 dark:text-red-400">{{ recoveryInfo.currentFailureDuration }}</div>
+                </CardContent>
+              </Card>
+
+              <Card v-if="recoveryInfo.lastRecoveryTime">
+                <CardHeader class="pb-2">
+                  <CardTitle class="text-sm font-medium text-muted-foreground">Last Recovery</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <div class="text-2xl font-bold">{{ generatePrettyTimeAgo(recoveryInfo.lastRecoveryTime) }}</div>
+                </CardContent>
+              </Card>
+            </template>
+          </div>
+
           <Card>
             <CardHeader>
               <div class="flex items-center justify-between">
@@ -212,7 +254,7 @@ import Settings from '@/components/Settings.vue'
 import Pagination from '@/components/Pagination.vue'
 import Loading from '@/components/Loading.vue'
 import ResponseTimeChart from '@/components/ResponseTimeChart.vue'
-import { generatePrettyTimeAgo, generatePrettyTimeDifference } from '@/utils/time'
+import { generatePrettyTimeAgo, generatePrettyTimeDifference, getRecoveryInfo } from '@/utils/time'
 
 const router = useRouter()
 const route = useRoute()
@@ -241,8 +283,24 @@ const currentHealthStatus = computed(() => {
   return latestResult.value.success ? 'healthy' : 'unhealthy'
 })
 
+const isCurrentlyHealthy = computed(() => {
+  return currentHealthStatus.value === 'healthy'
+})
+
 const hostname = computed(() => {
   return latestResult.value?.hostname || null
+})
+
+const recoveryInfo = computed(() => {
+  if (!currentStatus.value) {
+    return {
+      lastRecoveryTime: null,
+      lastFailureDuration: null,
+      currentFailureDuration: null,
+      hasRecoveryInfo: false
+    }
+  }
+  return getRecoveryInfo(currentStatus.value.events, isCurrentlyHealthy.value)
 })
 
 const toggleShowAverageResponseTime = () => {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -227,5 +228,148 @@ func TestEndpointStatuses(t *testing.T) {
 				t.Errorf("expected:\n %s\n\ngot:\n %s", scenario.ExpectedBody, string(body))
 			}
 		})
+	}
+}
+
+func TestEndpointStatusesWithEvents(t *testing.T) {
+	defer store.Get().Clear()
+	defer cache.Clear()
+
+	ep := &endpoint.Endpoint{Name: "test-endpoint", Group: "test-group"}
+	now := time.Now()
+
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: true, Timestamp: now.Add(-30 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: false, Timestamp: now.Add(-20 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: false, Timestamp: now.Add(-10 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: true, Timestamp: now})
+
+	api := New(&config.Config{
+		Metrics: true,
+		Storage: &storage.Config{
+			MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
+			MaximumNumberOfEvents:  storage.DefaultMaximumNumberOfEvents,
+		},
+	})
+	router := api.Router()
+
+	request := httptest.NewRequest("GET", "/api/v1/endpoints/statuses", http.NoBody)
+	response, err := router.Test(request)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", response.StatusCode)
+	}
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("failed to read response body: %v", err)
+	}
+
+	var statuses []*endpoint.Status
+	if err := json.Unmarshal(body, &statuses); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if len(statuses) != 1 {
+		t.Errorf("expected 1 endpoint status, got %d", len(statuses))
+	}
+
+	status := statuses[0]
+	if status.Name != "test-endpoint" {
+		t.Errorf("expected endpoint name 'test-endpoint', got '%s'", status.Name)
+	}
+
+	if len(status.Events) == 0 {
+		t.Error("expected events to be present in response")
+	}
+
+	hasHealthyEvent := false
+	hasUnhealthyEvent := false
+	for _, event := range status.Events {
+		if event.Type == endpoint.EventHealthy {
+			hasHealthyEvent = true
+		}
+		if event.Type == endpoint.EventUnhealthy {
+			hasUnhealthyEvent = true
+		}
+	}
+
+	if !hasHealthyEvent {
+		t.Error("expected at least one HEALTHY event")
+	}
+	if !hasUnhealthyEvent {
+		t.Error("expected at least one UNHEALTHY event")
+	}
+
+	if len(status.Results) != 4 {
+		t.Errorf("expected 4 results, got %d", len(status.Results))
+	}
+
+	latestResult := status.Results[len(status.Results)-1]
+	if !latestResult.Success {
+		t.Error("expected latest result to be successful")
+	}
+}
+
+func TestEndpointStatusWithEvents(t *testing.T) {
+	defer store.Get().Clear()
+	defer cache.Clear()
+
+	ep := &endpoint.Endpoint{Name: "details-test", Group: "api"}
+	now := time.Now()
+
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: true, Timestamp: now.Add(-60 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: false, Timestamp: now.Add(-40 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: true, Timestamp: now.Add(-20 * time.Minute)})
+	store.Get().InsertEndpointResult(ep, &endpoint.Result{Success: true, Timestamp: now})
+
+	api := New(&config.Config{
+		Metrics: true,
+		Storage: &storage.Config{
+			MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
+			MaximumNumberOfEvents:  storage.DefaultMaximumNumberOfEvents,
+		},
+	})
+	router := api.Router()
+
+	request := httptest.NewRequest("GET", "/api/v1/endpoints/api_details-test/statuses", http.NoBody)
+	response, err := router.Test(request)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", response.StatusCode)
+	}
+
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatalf("failed to read response body: %v", err)
+	}
+
+	var status endpoint.Status
+	if err := json.Unmarshal(body, &status); err != nil {
+		t.Fatalf("failed to unmarshal response: %v", err)
+	}
+
+	if status.Name != "details-test" {
+		t.Errorf("expected endpoint name 'details-test', got '%s'", status.Name)
+	}
+
+	if len(status.Events) == 0 {
+		t.Error("expected events to be present in response")
+	}
+
+	if len(status.Results) != 4 {
+		t.Errorf("expected 4 results, got %d", len(status.Results))
+	}
+
+	latestResult := status.Results[len(status.Results)-1]
+	if !latestResult.Success {
+		t.Error("expected latest result to be successful")
 	}
 }

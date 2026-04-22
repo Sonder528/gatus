@@ -20,6 +20,30 @@
             <span v-if="endpoint.group && hostname">•</span>
             <span v-if="hostname" class="truncate" :title="hostname">{{ hostname }}</span>
           </div>
+          <div v-if="recoveryInfo.hasRecoveryInfo" class="flex items-center gap-2 text-xs text-muted-foreground mt-1 min-h-[1.25rem]">
+            <template v-if="isCurrentlyHealthy">
+              <template v-if="recoveryInfo.lastFailureDuration">
+                <span class="truncate" :title="`Last failure lasted ${recoveryInfo.lastFailureDuration}`">
+                  上次故障持续: {{ recoveryInfo.lastFailureDuration }}
+                </span>
+                <span v-if="recoveryInfo.lastRecoveryTime">•</span>
+              </template>
+              <span v-if="recoveryInfo.lastRecoveryTime" class="truncate" :title="`Last recovered at ${prettifyTimestamp(recoveryInfo.lastRecoveryTime)}`">
+                恢复于: {{ generatePrettyTimeAgo(recoveryInfo.lastRecoveryTime) }}
+              </span>
+            </template>
+            <template v-else>
+              <template v-if="recoveryInfo.currentFailureDuration">
+                <span class="truncate text-red-500 dark:text-red-400" :title="`Currently failing for ${recoveryInfo.currentFailureDuration}`">
+                  故障持续: {{ recoveryInfo.currentFailureDuration }}
+                </span>
+                <span v-if="recoveryInfo.lastRecoveryTime">•</span>
+              </template>
+              <span v-if="recoveryInfo.lastRecoveryTime" class="truncate" :title="`Last recovered at ${prettifyTimestamp(recoveryInfo.lastRecoveryTime)}`">
+                上次恢复: {{ generatePrettyTimeAgo(recoveryInfo.lastRecoveryTime) }}
+              </span>
+            </template>
+          </div>
         </div>
         <div class="flex-shrink-0 ml-2">
           <StatusBadge :status="currentStatus" />
@@ -66,7 +90,7 @@ import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import StatusBadge from '@/components/StatusBadge.vue'
-import { generatePrettyTimeAgo } from '@/utils/time'
+import { generatePrettyTimeAgo, getRecoveryInfo, prettifyTimestamp } from '@/utils/time'
 
 const router = useRouter()
 
@@ -100,6 +124,14 @@ const latestResult = computed(() => {
 const currentStatus = computed(() => {
   if (!latestResult.value) return 'unknown'
   return latestResult.value.success ? 'healthy' : 'unhealthy'
+})
+
+const isCurrentlyHealthy = computed(() => {
+  return currentStatus.value === 'healthy'
+})
+
+const recoveryInfo = computed(() => {
+  return getRecoveryInfo(props.endpoint.events, isCurrentlyHealthy.value)
 })
 
 const hostname = computed(() => {
