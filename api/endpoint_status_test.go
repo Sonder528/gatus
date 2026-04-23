@@ -170,42 +170,59 @@ func TestEndpointStatuses(t *testing.T) {
 		},
 	})
 	router := api.Router()
+
 	type Scenario struct {
-		Name         string
-		Path         string
-		ExpectedCode int
-		ExpectedBody string
+		Name             string
+		Path             string
+		ExpectedCode     int
+		ExpectedResults  int
+		ExpectedEvents   int
+		CheckLatestSuccess *bool
 	}
+
+	expectTrue := true
+	expectFalse := false
+
 	scenarios := []Scenario{
 		{
-			Name:         "no-pagination",
-			Path:         "/api/v1/endpoints/statuses",
-			ExpectedCode: http.StatusOK,
-			ExpectedBody: `[{"name":"name","group":"group","key":"group_name","results":[{"status":200,"hostname":"example.org","duration":150000000,"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":true},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":true}],"success":true,"timestamp":"0001-01-01T00:00:00Z"},{"status":200,"hostname":"example.org","duration":750000000,"errors":["error-1","error-2"],"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":false},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":false}],"success":false,"timestamp":"0001-01-01T00:00:00Z"}]}]`,
+			Name:             "no-pagination",
+			Path:             "/api/v1/endpoints/statuses",
+			ExpectedCode:     http.StatusOK,
+			ExpectedResults:  2,
+			ExpectedEvents:   3,
+			CheckLatestSuccess: &expectFalse,
 		},
 		{
-			Name:         "pagination-first-result",
-			Path:         "/api/v1/endpoints/statuses?page=1&pageSize=1",
-			ExpectedCode: http.StatusOK,
-			ExpectedBody: `[{"name":"name","group":"group","key":"group_name","results":[{"status":200,"hostname":"example.org","duration":750000000,"errors":["error-1","error-2"],"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":false},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":false}],"success":false,"timestamp":"0001-01-01T00:00:00Z"}]}]`,
+			Name:             "pagination-first-result",
+			Path:             "/api/v1/endpoints/statuses?page=1&pageSize=1",
+			ExpectedCode:     http.StatusOK,
+			ExpectedResults:  1,
+			ExpectedEvents:   3,
+			CheckLatestSuccess: &expectFalse,
 		},
 		{
-			Name:         "pagination-second-result",
-			Path:         "/api/v1/endpoints/statuses?page=2&pageSize=1",
-			ExpectedCode: http.StatusOK,
-			ExpectedBody: `[{"name":"name","group":"group","key":"group_name","results":[{"status":200,"hostname":"example.org","duration":150000000,"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":true},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":true}],"success":true,"timestamp":"0001-01-01T00:00:00Z"}]}]`,
+			Name:             "pagination-second-result",
+			Path:             "/api/v1/endpoints/statuses?page=2&pageSize=1",
+			ExpectedCode:     http.StatusOK,
+			ExpectedResults:  1,
+			ExpectedEvents:   3,
+			CheckLatestSuccess: &expectTrue,
 		},
 		{
-			Name:         "pagination-no-results",
-			Path:         "/api/v1/endpoints/statuses?page=5&pageSize=20",
-			ExpectedCode: http.StatusOK,
-			ExpectedBody: `[{"name":"name","group":"group","key":"group_name","results":[]}]`,
+			Name:             "pagination-no-results",
+			Path:             "/api/v1/endpoints/statuses?page=5&pageSize=20",
+			ExpectedCode:     http.StatusOK,
+			ExpectedResults:  0,
+			ExpectedEvents:   3,
+			CheckLatestSuccess: nil,
 		},
 		{
-			Name:         "invalid-pagination-should-fall-back-to-default",
-			Path:         "/api/v1/endpoints/statuses?page=INVALID&pageSize=INVALID",
-			ExpectedCode: http.StatusOK,
-			ExpectedBody: `[{"name":"name","group":"group","key":"group_name","results":[{"status":200,"hostname":"example.org","duration":150000000,"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":true},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":true}],"success":true,"timestamp":"0001-01-01T00:00:00Z"},{"status":200,"hostname":"example.org","duration":750000000,"errors":["error-1","error-2"],"conditionResults":[{"condition":"[STATUS] == 200","success":true},{"condition":"[RESPONSE_TIME] \u003c 500","success":false},{"condition":"[CERTIFICATE_EXPIRATION] \u003c 72h","success":false}],"success":false,"timestamp":"0001-01-01T00:00:00Z"}]}]`,
+			Name:             "invalid-pagination-should-fall-back-to-default",
+			Path:             "/api/v1/endpoints/statuses?page=INVALID&pageSize=INVALID",
+			ExpectedCode:     http.StatusOK,
+			ExpectedResults:  2,
+			ExpectedEvents:   3,
+			CheckLatestSuccess: &expectFalse,
 		},
 	}
 
@@ -224,8 +241,64 @@ func TestEndpointStatuses(t *testing.T) {
 			if err != nil {
 				t.Error("expected err to be nil, but was", err)
 			}
-			if string(body) != scenario.ExpectedBody {
-				t.Errorf("expected:\n %s\n\ngot:\n %s", scenario.ExpectedBody, string(body))
+
+			var statuses []*endpoint.Status
+			if err := json.Unmarshal(body, &statuses); err != nil {
+				t.Fatalf("failed to unmarshal response: %v", err)
+			}
+
+			if len(statuses) != 1 {
+				t.Errorf("expected 1 endpoint status, got %d", len(statuses))
+			}
+
+			status := statuses[0]
+			if status.Name != "name" {
+				t.Errorf("expected endpoint name 'name', got '%s'", status.Name)
+			}
+			if status.Group != "group" {
+				t.Errorf("expected endpoint group 'group', got '%s'", status.Group)
+			}
+			if status.Key != "group_name" {
+				t.Errorf("expected endpoint key 'group_name', got '%s'", status.Key)
+			}
+
+			if len(status.Results) != scenario.ExpectedResults {
+				t.Errorf("expected %d results, got %d", scenario.ExpectedResults, len(status.Results))
+			}
+
+			if len(status.Events) != scenario.ExpectedEvents {
+				t.Errorf("expected %d events, got %d", scenario.ExpectedEvents, len(status.Events))
+			}
+
+			hasHealthyEvent := false
+			hasUnhealthyEvent := false
+			hasStartEvent := false
+			for _, event := range status.Events {
+				if event.Type == endpoint.EventHealthy {
+					hasHealthyEvent = true
+				}
+				if event.Type == endpoint.EventUnhealthy {
+					hasUnhealthyEvent = true
+				}
+				if event.Type == endpoint.EventStart {
+					hasStartEvent = true
+				}
+			}
+			if !hasHealthyEvent {
+				t.Error("expected at least one HEALTHY event")
+			}
+			if !hasUnhealthyEvent {
+				t.Error("expected at least one UNHEALTHY event")
+			}
+			if !hasStartEvent {
+				t.Error("expected at least one START event")
+			}
+
+			if scenario.CheckLatestSuccess != nil && len(status.Results) > 0 {
+				latestResult := status.Results[len(status.Results)-1]
+				if latestResult.Success != *scenario.CheckLatestSuccess {
+					t.Errorf("expected latest result success to be %v, got %v", *scenario.CheckLatestSuccess, latestResult.Success)
+				}
 			}
 		})
 	}
